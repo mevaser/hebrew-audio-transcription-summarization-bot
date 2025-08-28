@@ -32,7 +32,7 @@ for p in (PARTS_DIR, MERGED_DIR, TRANSCRIPTS_DIR, SUMMARIES_DIR):
 
 # --- Chunking / audio splitting ---
 CHUNK_SEC = 240  # 4 minutes per chunk
-OVERLAP_SEC = 1.2  # seconds of overlap between adjacent chunks
+OVERLAP_SEC = 2  # seconds of overlap between adjacent chunks
 FFMPEG_BIN = (
     "ffmpeg"  # change if ffmpeg is not on PATH (e.g., r"C:\ffmpeg\bin\ffmpeg.exe")
 )

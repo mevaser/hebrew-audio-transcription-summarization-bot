@@ -66,23 +66,29 @@ def _split_with_overlap(
 ) -> list[Path]:
     """
     Split audio into fixed-length chunks with a small overlap to avoid cutting
-    words in the middle. Uses stream copy (fast).
+    words in the middle. Re-encodes to Opus to avoid edge/keyframe issues.
+    Always guarantees a final chunk that reaches the end of the file.
     """
     dst_dir.mkdir(parents=True, exist_ok=True)
     dur = _probe_duration_seconds(src)
 
-    step = max(1.0, chunk_sec - overlap_sec)  # start gap between chunks
-    starts = []
+    # Starting points every (chunk - overlap) seconds
+    step = max(1.0, float(chunk_sec) - float(overlap_sec))
+    starts: list[float] = []
     t = 0.0
     while t < dur:
         starts.append(t)
         t += step
 
+    # Ensure a final chunk that covers the tail [dur - chunk, dur]
+    last_needed = max(0.0, dur - float(chunk_sec))
+    if not starts or abs(starts[-1] - last_needed) > 0.5:
+        starts.append(last_needed)
+
     paths: list[Path] = []
     for i, start in enumerate(starts):
         out = dst_dir / f"chunk_{i:03d}.opus"
-        # Keep OPUS codec (fast). If you ever see cutting artifacts, re-encode:
-        # replace ["-c","copy"] with ["-c:a","libopus","-b:a","64k"]
+        # Re-encode to clean Opus chunk (avoids '-c copy' edge cut issues)
         subprocess.check_call(
             [
                 FFMPEG_BIN,
@@ -90,11 +96,18 @@ def _split_with_overlap(
                 "-ss",
                 f"{start:.3f}",
                 "-t",
-                f"{chunk_sec:.3f}",
+                f"{float(chunk_sec):.3f}",
                 "-i",
                 str(src),
-                "-c",
-                "copy",
+                "-vn",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "64k",
+                "-ar",
+                "48000",
+                "-ac",
+                "1",
                 str(out),
             ]
         )
@@ -151,14 +164,20 @@ def _stitch_with_overlap_text(
     """
     Merge transcripts by removing duplicated overlap between the end of the
     previous chunk and the start of the current one.
+
+    If a chunk returns empty text, we insert a visible marker instead of
+    silently dropping it—so missing tails won't vanish unnoticed.
     """
     out: list[str] = []
     for i, txt in enumerate(chunks_texts):
         cur = (txt or "").strip()
-        if not cur:
-            continue
+
         if i == 0:
-            out.append(cur)
+            out.append(cur if cur else "[[ UNTRANSCRIBED CHUNK ]]")
+            continue
+
+        if not cur:
+            out.append("[[ UNTRANSCRIBED CHUNK ]]")
             continue
 
         prev = out[-1]
@@ -171,7 +190,7 @@ def _stitch_with_overlap_text(
 
         out[-1] = prev + ("" if k_found else " ") + cur[k_found:]
 
-    return "\n".join(out).strip()
+    return "\n".join(s for s in out if s).strip()
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
