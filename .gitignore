@@ -49,3 +49,8 @@ data/
 
 # Ignore zip files
 *.zip
+
+# SSH private keys (do NOT commit to Git)
+*.pem
+*.key
+*.pub
