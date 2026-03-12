@@ -54,3 +54,5 @@ data/
 *.pem
 *.key
 *.pub
+
+*.docx

@@ -1,138 +1,189 @@
-# 🧠 Telegram Transcriber & Model Comparator
+﻿# 🧠 Hebrew Audio Transcription & Summarization Bot
 
-This project provides an automated pipeline to:
+AI pipeline that transcribes Hebrew Telegram / WhatsApp voice messages,
+compares multiple speech-to-text models, and generates structured summaries.
 
-- Transcribe **Hebrew WhatsApp/Telegram audio messages**
-- **Compare multiple transcription models**
-- Automatically **summarize** the result with an LLM
-- Supports **Telegram bot** integration for full automation
+Main capabilities:
+
+- Hebrew ASR transcription
+- Multi-part audio merging
+- LLM summarization
+- Model accuracy comparison (WER / CER)
+
+Tech stack: Python · Telegram Bot API · IvritAI (RunPod) · OpenAI · ffmpeg
+
+# 🚀 Features
+
+- Hebrew speech-to-text transcription
+- Automatic summarization using LLMs
+- Telegram bot interface
+- Multi-part audio message support
+- Logging of transcription performance
+- Tools for evaluating and comparing transcription models
 
 ---
 
-## 📂 Project Structure
+# 📂 Project Structure
 
 ```
 TELEGRAM_TRANSCRIBER/
-|
-├── bot.py                     # Telegram bot entrypoint
 │
-├── handlers/                  # Bot interaction logic
-│   ├── audio_handler.py       # Handle uploaded audio files
-│   ├── callback_handler.py    # Route inline menu callbacks
-│   ├── constants.py           # Constants and data directories
-│   ├── menu_handler.py        # Main menu (mode selection)
-│   ├── summary_handler.py     # Summary handling logic
+├── bot.py                     # Telegram bot entry point
+│
+├── handlers/                  # Telegram interaction logic
+│   ├── audio_handler.py
+│   ├── callback_handler.py
+│   ├── constants.py
+│   ├── menu_handler.py
+│   ├── summary_handler.py
 │   └── transcription_handler.py
 │
-├── processors/                # Core processing
-│   ├── merge_processor.py     # Merge multiple audio parts
-│   ├── summary_processor.py   # Summarization pipeline
-│   └── transcription_processor.py # Transcription pipeline
+├── processors/                # Core processing logic
+│   ├── merge_processor.py
+│   ├── summary_processor.py
+│   └── transcription_processor.py
 │
-├── utils/                     # Utility modules
-│   ├── ivritAI_utils.py       # IvritAI transcription (RunPod)
-│   ├── llm_utils.py           # OpenAI GPT summarization
+├── utils/
+│   ├── ivritAI_utils.py       # IvritAI transcription via RunPod
+│   ├── llm_utils.py           # OpenAI summarization utilities
 │   └── log_utils.py           # Logging utilities
 │
-├── compare_transcripts/       # Model evaluation tools
+├── compare_transcripts/       # Model comparison tools
 │   ├── transcribe_whisper.py
 │   ├── transcribe_ivritai.py
 │   ├── transcribe_google.py
-│   ├── compare.py              # WER/similarity comparison
-│   ├── evaluate.py             # Accuracy metrics vs. ground truth
-│   ├── fix_opus_metadata.py
+│   ├── compare.py
+│   ├── evaluate.py
 │   ├── convert_audio.py
-│   └── requirements.txt
+│   └── fix_opus_metadata.py
 │
-├── data/                      # Organized storage for bot processing
+├── data/                      # Runtime storage
 │   ├── audio_parts/
 │   ├── merged_audio/
-│   ├── parts/
 │   ├── summaries/
 │   └── transcripts/
 │
-├── logs/                      # Transcription logs
-│   └── transcription.log
+├── logs/
 │
-├── .env                       # API keys + secrets (ignored)
-└── requirements.txt           # Main dependencies
+├── requirements.txt
+└── .env
 ```
 
 ---
 
-## 🔁 Workflow
+# ⚙️ Installation
 
-1. **Receive voice/audio** via Telegram or manual input.
-2. Choose processing mode from the inline menu (Transcribe, Summarize, or Transcribe+Summarize).
-3. For multi-part audios, after each upload the bot asks whether to add another part (➕ Yes) or process immediately (✅ No).
-4. Audio is transcribed using **IvritAI (RunPod endpoint)**.
-5. Transcript is saved to `.txt` and sent back via Telegram.
-6. Summary is generated via **OpenAI GPT (default: gpt-4.1-mini)**.
-7. Optional: compare transcription quality across models using `compare_transcripts/`.
+Clone the repository:
+
+```bash
+git clone https://github.com/<your-username>/telegram-transcriber.git
+cd telegram-transcriber
+```
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+Create a `.env` file with the required configuration.
+
+Example:
+
+```
+BOT_TOKEN=your_telegram_bot_token
+RUNPOD_API_KEY=your_runpod_api_key
+RUNPOD_ENDPOINT_ID=your_runpod_endpoint
+OPENAI_API_KEY=your_openai_api_key
+```
 
 ---
 
-## 🧪 Transcription Model Comparison
+# ▶️ Running the Bot
 
-We evaluated three Hebrew transcription models:
-
-| Model       | CER (%) | WER (%) |
-| ----------- | ------- | ------- |
-| Whisper     | 8.2     | 17.2    |
-| **IvritAI** | **0.9** | **2.3** |
-| TurboScribe | 11.6    | 27.8    |
-
-👉 **IvritAI achieved the best accuracy** across both CER and WER metrics.
-
-> CER = Character Error Rate
-> WER = Word Error Rate
-
----
-
-## 🤖 Telegram Bot Usage
-
-Run locally:
+Run the Telegram bot locally:
 
 ```bash
 python bot.py
 ```
 
-Required `.env` keys:
-
-```
-BOT_TOKEN=your_telegram_bot_token
-RUNPOD_API_KEY=your_runpod_api_key
-RUNPOD_ENDPOINT_ID=your_ivritai_endpoint_id
-OPENAI_API_KEY=your_openai_api_key
-```
-
-The bot menu allows you to select processing mode and manage multi-part uploads interactively.
+The bot will start listening for incoming Telegram audio messages.
 
 ---
 
-## ✅ Features
+# 🔁 Processing Workflow
 
-- Hebrew transcription with **state-of-the-art accuracy** (IvritAI)
-- Summarization using **OpenAI GPT models**
-- Telegram bot interface with interactive inline menu
-- Support for **multi-part WhatsApp/Telegram audios**
-- Logging of transcription time, device, and audio length
-- Tools for model comparison and evaluation
-
----
-
-## 📌 Project Status
-
-The project is **fully functional** for its main use case:
-Transcribing and summarizing daily audio updates for a **traders and investors community manager**.
-
-Remaining optional enhancements:
-
-- WhatsApp integration (manual or API)
+1. User uploads an audio message.
+2. The bot asks whether additional parts should be added.
+3. Audio parts are merged if necessary.
+4. Audio is transcribed using **IvritAI (RunPod)**.
+5. Transcript is saved locally.
+6. Summary is generated using **OpenAI GPT models**.
+7. Results are returned to the Telegram chat.
 
 ---
 
-## 📄 License
+# 🧪 Transcription Model Evaluation
 
-This project was developed for a **private client** (a traders & investors community manager).
-Not affiliated with OpenAI, Google, RunPod, or IvritAI.
+The project includes tools for evaluating transcription quality across multiple models.
+
+Example metrics used:
+
+- WER – Word Error Rate
+- CER – Character Error Rate
+
+Example evaluation (sample dataset):
+
+| Model       | CER     | WER     |
+| ----------- | ------- | ------- |
+| Whisper     | 8.2     | 17.2    |
+| IvritAI     | **0.9** | **2.3** |
+| TurboScribe | 11.6    | 27.8    |
+
+IvritAI demonstrated the best Hebrew transcription accuracy in these tests.
+
+---
+
+# 🔐 Security Notes
+
+This repository **does not contain**:
+
+- API keys
+- Telegram tokens
+- audio files
+- transcripts
+- logs
+
+All secrets must be configured locally using the `.env` file.
+
+---
+
+# 📌 Use Case
+
+The system was built for a real-world workflow where long voice updates are shared regularly.
+
+The bot converts those messages into:
+
+- searchable transcripts
+- concise summaries
+
+allowing faster consumption of audio content.
+
+---
+
+# 🛠 Future Improvements
+
+Potential enhancements include:
+
+- WhatsApp integration
+- Web dashboard for transcripts
+- Searchable transcript database
+- Model auto-selection based on audio quality
+
+---
+
+# 📄 License
+
+This project is provided for educational and demonstration purposes.
+
+It is **not affiliated with OpenAI, Google, RunPod, or IvritAI.**
