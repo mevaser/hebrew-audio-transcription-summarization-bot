@@ -21,6 +21,14 @@ Long Hebrew voice updates often arrived as several Telegram messages. Reviewing 
 - **Handle one update as a unit.** Combining parts before summarization gives the model context across recording boundaries.
 - **Compare Hebrew transcription quality.** I evaluated candidate engines using character and word error rates. IvritAI had the lowest error rates on the sample below.
 
+## Offline tests
+
+[![Offline tests](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/workflows/offline.yml/badge.svg)](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/workflows/offline.yml)
+
+Run `python -S -m unittest discover -s tests -v` from the repository root with Python 3.10+. The suite uses the standard library and simulated provider responses. No keys, recordings, FFmpeg installation or paid inference are needed.
+
+One regression test models a 500-second recording. With 240-second windows and a two-second overlap, the expected start times are 0, 238 and 476 seconds. The test catches a previous bug where a fourth window replayed audio from second 260. Other tests cover missing responses, cleanup, Hebrew text and the three delivery modes. They do not measure speech recognition accuracy.
+
 ## Run locally
 
 The portfolio demo works without credentials. Running the actual bot requires a Telegram bot token and a configured RunPod endpoint. RunPod and OpenAI usage can incur charges. Only process recordings you have permission to share with these providers.

@@ -74,16 +74,11 @@ def _split_with_overlap(
 
     # Starting points every (chunk - overlap) seconds
     step = max(1.0, float(chunk_sec) - float(overlap_sec))
-    starts: list[float] = []
-    t = 0.0
-    while t < dur:
-        starts.append(t)
-        t += step
-
-    # Ensure a final chunk that covers the tail [dur - chunk, dur]
-    last_needed = max(0.0, dur - float(chunk_sec))
-    if not starts or abs(starts[-1] - last_needed) > 0.5:
-        starts.append(last_needed)
+    # Stop as soon as the current window covers the end. Appending a
+    # full-length tail window here would replay earlier audio out of order.
+    starts = [0.0]
+    while starts[-1] + chunk_sec < dur:
+        starts.append(starts[-1] + step)
 
     paths: list[Path] = []
     for i, start in enumerate(starts):

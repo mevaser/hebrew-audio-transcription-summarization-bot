@@ -1,0 +1,21 @@
+name: Offline tests
+on:
+  push:
+    branches: [main]
+    paths: ['**.py', '.github/workflows/offline.yml']
+  pull_request:
+    paths: ['**.py', '.github/workflows/offline.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run isolated tests with the standard library
+        run: python3 -S -m unittest discover -s tests -v
