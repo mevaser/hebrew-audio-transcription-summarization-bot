@@ -1,0 +1,3 @@
+-r requirements.txt
+openai>=1.68,<3
+ivrit==0.0.6

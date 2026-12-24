@@ -3,12 +3,8 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 from typing import List
-
-from utils.log_utils import log_merge, log_artifact  # <- use merge-specific logs
-
 
 class MergeProcessor:
     """
@@ -27,10 +23,10 @@ class MergeProcessor:
 
     def _run(self, cmd: list[str]) -> None:
         proc = subprocess.run(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"Command failed: {' '.join(cmd)}\n{proc.stderr}")
+            raise RuntimeError("Audio merge failed")
 
     def _probe_duration(self, path: Path) -> float:
         proc = subprocess.run(
@@ -46,10 +42,10 @@ class MergeProcessor:
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            text=True, timeout=90,
         )
         if proc.returncode != 0:
-            raise RuntimeError(f"ffprobe failed: {proc.stderr}")
+            raise RuntimeError("Audio probe failed")
         try:
             return float(proc.stdout.strip())
         except Exception:
@@ -59,102 +55,74 @@ class MergeProcessor:
         if not parts:
             raise ValueError("No parts to merge")
 
-        start_ts = time.time()
 
         # Force .opus extension for output
         out_name = Path(out_name).with_suffix(".opus").name
         out_path = (self.merged_dir / out_name).expanduser().resolve()
 
-        # defaults for logging
-        success = False
-        error_msg = ""
-        duration_s = 0.0
+        with tempfile.TemporaryDirectory(prefix="merge_norm_") as td:
+            tmpdir = Path(td)
 
-        try:
-            with tempfile.TemporaryDirectory(prefix="merge_norm_") as td:
-                tmpdir = Path(td)
+            # 1) Normalize all inputs to opus (same params)
+            normalized_paths: list[Path] = []
+            for idx, p in enumerate(parts, start=1):
+                src = Path(p).expanduser().resolve()
+                if not src.exists():
+                    raise FileNotFoundError(f"Missing input: {src}")
 
-                # 1) Normalize all inputs to opus (same params)
-                normalized_paths: list[Path] = []
-                for idx, p in enumerate(parts, start=1):
-                    src = Path(p).expanduser().resolve()
-                    if not src.exists():
-                        raise FileNotFoundError(f"Missing input: {src}")
-
-                    norm = tmpdir / f"part_{idx:03d}.opus"
-                    # Re-encode to Opus 48k mono @ 64 kbps
-                    self._run(
-                        [
-                            "ffmpeg",
-                            "-y",
-                            "-i",
-                            str(src),
-                            "-vn",
-                            "-acodec",
-                            "libopus",
-                            "-b:a",
-                            "64k",
-                            "-ar",
-                            "48000",
-                            "-ac",
-                            "1",
-                            str(norm),
-                        ]
-                    )
-                    normalized_paths.append(norm)
-
-                # 2) Write concat list
-                concat_file = tmpdir / "concat.txt"
-                concat_file.write_text(
-                    "\n".join(f"file '{p.as_posix()}'" for p in normalized_paths),
-                    encoding="utf-8",
-                )
-
-                # 3) Concat using stream copy (no re-encode)
+                norm = tmpdir / f"part_{idx:03d}.opus"
+                # Re-encode to Opus 48k mono @ 64 kbps
                 self._run(
                     [
                         "ffmpeg",
                         "-y",
-                        "-f",
-                        "concat",
-                        "-safe",
-                        "0",
                         "-i",
-                        str(concat_file),
-                        "-c",
-                        "copy",
-                        str(out_path),
+                        str(src),
+                        "-vn",
+                        "-acodec",
+                        "libopus",
+                        "-b:a",
+                        "64k",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "1",
+                        str(norm),
                     ]
                 )
+                normalized_paths.append(norm)
 
-            # 4) Sanity-check duration
-            duration_s = self._probe_duration(out_path)
-            if duration_s < 1.0:
-                try:
-                    out_path.unlink(missing_ok=True)
-                finally:
-                    raise RuntimeError(
-                        f"Merged output duration too short ({duration_s:.2f}s)"
-                    )
-
-            # success path
-            log_artifact("Merged audio saved", str(out_path))
-            success = True
-            return str(out_path)
-
-        except Exception as e:
-            # capture the error for logging in finally and re-raise
-            error_msg = str(e)
-            raise
-
-        finally:
-            # unified merge log line regardless of outcome
-            elapsed = time.time() - start_ts
-            log_merge(
-                file_path=str(out_path),
-                success=success,
-                parts_count=len(parts),
-                merge_time_s=elapsed,
-                audio_duration_s=duration_s,
-                error=error_msg,
+            # 2) Write concat list
+            concat_file = tmpdir / "concat.txt"
+            concat_file.write_text(
+                "\n".join(f"file '{p.as_posix()}'" for p in normalized_paths),
+                encoding="utf-8",
             )
+
+            # 3) Concat using stream copy (no re-encode)
+            self._run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(concat_file),
+                    "-c",
+                    "copy",
+                    str(out_path),
+                ]
+            )
+
+        # 4) Sanity-check duration
+        duration_s = self._probe_duration(out_path)
+        if duration_s < 1.0:
+            try:
+                out_path.unlink(missing_ok=True)
+            finally:
+                raise RuntimeError(
+                    f"Merged output duration too short ({duration_s:.2f}s)"
+                )
+        return str(out_path)

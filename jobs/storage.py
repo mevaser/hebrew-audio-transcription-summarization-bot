@@ -1,5 +1,7 @@
 """Single-process job store. Only internal IDs are used as path components."""
 import json
+import logging
+import re
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -59,11 +61,30 @@ class Store:
     def __init__(self, root: Path):
         self.root = root
         self.jobs = {}
+        self.quarantined = {}
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for path in root.glob('*/*/*/job.json'):
-            folder = path.parent
+        for folder in root.glob('*/*/*'):
+            if (not folder.is_dir() or not re.fullmatch('[a-f0-9]{32}', folder.name)
+                    or not folder.parent.name.isdecimal() or not folder.parent.parent.name.isdecimal()
+                    or folder.resolve() != root.resolve() / folder.relative_to(root)):
+                continue
             owner = Owner(int(folder.parent.parent.name), int(folder.parent.name))
-            job = Job(owner, folder, **json.loads(path.read_text(encoding='utf8')))
+            try:
+                meta = json.loads((folder / 'job.json').read_text(encoding='utf8'))
+                job = Job(owner, folder, **meta)
+                if (job.mode not in ('both', 'transcribe', 'summarize')
+                        or not isinstance(job.updated, (float, int))
+                        or not isinstance(job.seconds, (float, int))
+                        or not isinstance(job.parts, list)
+                        or any(not re.fullmatch(r'[a-f0-9]{32}\.audio', n) for n in job.parts)):
+                    raise ValueError
+            except (OSError, ValueError, TypeError):
+                logging.warning('Ignoring invalid local job metadata')
+                self.quarantined[folder] = folder.stat().st_mtime
+                continue
+            if job.state in ('uploading', 'draft') and not job.parts and not job.read('transcript'):
+                self.quarantined[folder] = folder.stat().st_mtime
+                continue
             if job.state in ('queued', 'running', 'uploading'):
                 job.state = 'paused' if job.state != 'uploading' else 'draft'
             self.jobs[owner, job.id] = job
@@ -89,6 +110,10 @@ class Store:
 
     def expire(self, ttl, now=None):
         now = time.time() if now is None else now
+        for folder, modified in list(self.quarantined.items()):
+            if now - modified >= ttl:
+                shutil.rmtree(folder)
+                del self.quarantined[folder]
         for job in list(self.jobs.values()):
             if job.state not in ('queued', 'running', 'uploading') and now - job.updated >= ttl:
                 self.remove(job)

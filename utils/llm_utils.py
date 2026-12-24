@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import os
-import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import Any, Optional, cast
 
 from openai import OpenAI
-from openai import APIConnectionError, RateLimitError, BadRequestError
+
 
 
 # ------------------------------------------------------------------------------
@@ -44,59 +42,18 @@ OPENAI_SYSTEM_PROMPT: str = os.getenv(
     ),
 )
 
-# Optional hard cap for very large transcripts (character count).
-INPUT_MAX_CHARS: Optional[int] = int(os.getenv("OPENAI_INPUT_MAX_CHARS", "0")) or None
-
-# Retry policy
-RETRIES: int = int(os.getenv("OPENAI_RETRIES", "3"))
-RETRY_BASE_DELAY_SEC: float = float(os.getenv("OPENAI_RETRY_BASE", "1.2"))
-
-# Local timezone for date fallback (used in title only if transcript has no date)
 LOCAL_TZ = ZoneInfo(os.getenv("LOCAL_TZ", "Asia/Jerusalem"))
 
 
-# ------------------------------------------------------------------------------
-# Client setup
-# ------------------------------------------------------------------------------
-_api_key = os.getenv("OPENAI_API_KEY")
-if not _api_key:
-    _client: Optional[OpenAI] = None
-    _client_init_error = "OPENAI_API_KEY is not set"
-else:
-    try:
-        _client = OpenAI(api_key=_api_key)
-        _client_init_error = None
-    except Exception as e:
-        _client = None
-        _client_init_error = f"OpenAI client init error: {e}"
-
-
-# ------------------------------------------------------------------------------
-# Helpers
-# ------------------------------------------------------------------------------
-def _prepare_text(text: str) -> str:
-    """Optionally trim extreme inputs to avoid BadRequest (too large)."""
-    if INPUT_MAX_CHARS and len(text) > INPUT_MAX_CHARS:
-        return text[:INPUT_MAX_CHARS]
-    return text
-
-
-def _today_str() -> str:
-    """Return today's date as DD.MM.YY in the configured timezone."""
-    return datetime.now(LOCAL_TZ).strftime("%d.%m.%y")
-
-
-def _call_openai_summary(text: str) -> str:
-    """
-    Single Responses API call using system instructions + user input.
-    Avoids unsupported content types (e.g., 'prompt') and 'conversation'.
-    """
-    if _client is None:
-        raise RuntimeError(_client_init_error or "OpenAI client not available")
-
-    today_hint = f"Today's date (use only if transcript lacks a date): {_today_str()}"
-
-    resp = cast(Any, _client).responses.create(
+def summarize_text(text: str) -> str:
+    from jobs.policy import Limits
+    if not Limits.from_env().live:
+        raise RuntimeError("Cloud processing disabled")
+    if not text.strip() or len(text) > 50000:
+        raise ValueError("Invalid transcript length")
+    today_hint = "Today, if no date is present: " + datetime.now(LOCAL_TZ).strftime("%d.%m.%y")
+    client = OpenAI(timeout=90, max_retries=0)
+    resp = client.responses.create(
         model=OPENAI_MODEL,
         input=[
             {
@@ -108,42 +65,9 @@ def _call_openai_summary(text: str) -> str:
             },
             {
                 "role": "user",
-                "content": [{"type": "input_text", "text": _prepare_text(text)}],
+                "content": [{"type": "input_text", "text": text}],
             },
         ],
     )
     out = getattr(resp, "output_text", "") or ""
     return out.strip()
-
-
-# ------------------------------------------------------------------------------
-# Public API
-# ------------------------------------------------------------------------------
-def summarize_text(text: str) -> str:
-    """
-    Summarize a Hebrew transcript via OpenAI Responses API using system instructions.
-    Always returns a string (never raises).
-    """
-    if not isinstance(text, str) or not text.strip():
-        return "No text to summarize."
-
-    last_err = ""
-    delay = RETRY_BASE_DELAY_SEC
-
-    for attempt in range(1, max(1, RETRIES) + 1):
-        try:
-            return _call_openai_summary(text)
-        except (APIConnectionError, RateLimitError) as e:
-            last_err = f"{e.__class__.__name__}: {e}"
-            if attempt < RETRIES:
-                time.sleep(delay)
-                delay *= 2
-                continue
-            return f"Summary failed after retries: {last_err}"
-        except BadRequestError as e:
-            # Input too large / invalid format etc. No point retrying.
-            return f"Summary failed (bad request): {str(e)[:200]}"
-        except Exception as e:
-            return f"Summary failed: {str(e)[:200]}"
-
-    return "Summary failed: unknown error"

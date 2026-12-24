@@ -56,3 +56,9 @@ data/
 *.pub
 
 *.docx
+
+# Private job store
+.transcription-bot/
+*.sqlite*
+*.audio
+*.opus

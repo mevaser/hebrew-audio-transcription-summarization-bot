@@ -1,25 +1,20 @@
 """Offline regression tests. No provider SDKs, credentials or recordings required."""
-import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
-# The production adapter initializes its model on import. Replace SDKs first.
-with patch.dict(os.environ, RUNPOD_API_KEY="offline", RUNPOD_ENDPOINT_ID="offline"), patch.dict(
-    sys.modules, {name: Mock() for name in (
-        "ivrit", "dotenv", "telegram", "telegram.constants", "utils.log_utils"
-    )}
-):
-    from utils import ivritAI_utils as asr
-    from processors import transcription_processor as pipeline
-    from processors.merge_processor import MergeProcessor
+from utils import ivritAI_utils as asr
+from processors.merge_processor import MergeProcessor
+from handlers.messages import chunks
 
 
 class AudioTests(unittest.TestCase):
     def setUp(self):
+        self.model = Mock()
+        stub = patch.object(asr, "get_model", return_value=self.model)
+        stub.start()
+        self.addCleanup(stub.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -41,7 +36,7 @@ class AudioTests(unittest.TestCase):
     def test_progress_and_final_sentence(self):
         with patch.object(asr, "_probe_duration_seconds", return_value=500), patch.object(
             asr.subprocess, "check_call"
-        ), patch.object(asr.model, "transcribe", side_effect=["ראשון", "שני", "משפט אחרון"]) as model:
+        ), patch.object(self.model, "transcribe", side_effect=["ראשון", "שני", "משפט אחרון"]) as model:
             progress = []
             text, _ = asr.transcribe_audio(self.src, progress_cb=lambda i, n: progress.append((i,n)))
             self.assertEqual(text, "ראשון שני משפט אחרון")
@@ -52,14 +47,14 @@ class AudioTests(unittest.TestCase):
     def test_provider_error_identifies_chunk_and_cleans_up(self):
         with patch.object(asr, "_probe_duration_seconds", return_value=241), patch.object(
             asr.subprocess, "check_call"
-        ), patch.object(asr.model, "transcribe", side_effect=["ok", TimeoutError()]):
+        ), patch.object(self.model, "transcribe", side_effect=["ok", TimeoutError()]):
             with self.assertRaisesRegex(RuntimeError, "chunk 2/2"):
                 asr.transcribe_audio(self.src)
             self.assertFalse((self.root / "input_chunks").exists())
 
     def test_short_file_uses_one_request(self):
         with patch.object(asr, "_probe_duration_seconds", return_value=240), patch.object(
-            asr.model, "transcribe", return_value={"text": "שלום"}
+            self.model, "transcribe", return_value={"text": "שלום"}
         ) as model:
             self.assertEqual(asr.transcribe_audio(self.src)[0], "שלום")
             model.assert_called_once()
@@ -84,30 +79,6 @@ class AudioTests(unittest.TestCase):
 
     def test_telegram_limits(self):
         for text in ["שלום " * 1900, "א" * 7601]:
-            parts = list(pipeline._chunk_for_telegram(text))
+            parts = list(chunks(text))
             self.assertTrue(all(0 < len(s) <= 3800 for s in parts))
             self.assertEqual("".join("".join(parts).split()), "".join(text.split()))
-
-
-class BotTests(unittest.IsolatedAsyncioTestCase):
-    async def test_summary_modes(self):
-        for mode in ("transcribe", "summarize", "both"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp, patch.object(
-                pipeline, "SUMMARIES_DIR", tmp
-            ), patch.object(pipeline, "ATTACH_TXT_FILES", False), patch.object(
-                pipeline, "transcribe_audio", return_value=("טקסט מלא", 0.1)
-            ):
-                message = AsyncMock()
-                update = SimpleNamespace(effective_message=message, effective_chat=None, effective_user=None)
-                service = Mock()
-                service.summarize.return_value = "תקציר"
-                await pipeline.TranscriptionProcessor(tmp).process_file(
-                    update, "dummy.opus", mode=mode, summarizer=service
-                )
-                replies = [call.args[0] for call in message.reply_text.await_args_list]
-                self.assertEqual("טקסט מלא" in replies, mode != "summarize")
-                self.assertEqual("תקציר" in replies, mode != "transcribe")
-                if mode == "transcribe":
-                    service.summarize.assert_not_called()
-                else:
-                    service.summarize.assert_called_once_with("טקסט מלא")

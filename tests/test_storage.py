@@ -62,3 +62,17 @@ class StorageTests(unittest.TestCase):
         self.store.expire(60, now=one.updated + 61)
         self.assertFalse(one.folder.exists())
         self.assertTrue(two.folder.exists())
+
+    def test_corrupt_metadata_does_not_break_other_users(self):
+        one = self.store.create(self.owner, 'both')
+        two = self.store.create(Owner(2, 2), 'both')
+        two.write('transcript', 'saved')
+        (one.folder / 'job.json').write_text('{')
+        restarted = Store(self.root)
+        self.assertIsNone(restarted.latest(self.owner))
+        self.assertEqual(restarted.latest(two.owner).id, two.id)
+
+    def test_interrupted_first_upload_allows_new_mode(self):
+        one = self.store.create(self.owner, 'both')
+        one.set_state('uploading')
+        self.assertIsNone(Store(self.root).latest(self.owner))

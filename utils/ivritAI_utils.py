@@ -6,43 +6,24 @@ import subprocess
 from pathlib import Path
 from typing import Tuple, Union, Optional, Callable, Iterable, Any
 
-from dotenv import load_dotenv
-import ivrit
+from functools import lru_cache
 
-# Try import chunking constants; fall back to sane defaults if not present
-try:
-    from handlers.constants import CHUNK_SEC, OVERLAP_SEC, FFMPEG_BIN, FFPROBE_BIN
-except Exception:
-    CHUNK_SEC = 240  # 4 minutes per chunk
-    OVERLAP_SEC = 1.2  # seconds overlap between chunks
-    FFMPEG_BIN = "ffmpeg"
-    FFPROBE_BIN = "ffprobe"
+CHUNK_SEC, OVERLAP_SEC = 240, 2
+FFMPEG_BIN, FFPROBE_BIN = "ffmpeg", "ffprobe"
 
-# ─── Device Info ─────────────────────────────────────────────────────────────
-DEVICE = "runpod"
 
-# ─── Load Environment Variables ───────────────────────────────────────────────
-load_dotenv()
-API_KEY = os.getenv("RUNPOD_API_KEY")
-ENDPOINT_ID = os.getenv("RUNPOD_ENDPOINT_ID")
-MODEL_NAME = "ivrit-ai/whisper-large-v3-turbo-ct2"
-
-if not API_KEY or not ENDPOINT_ID:
-    raise EnvironmentError("Missing RUNPOD_API_KEY or RUNPOD_ENDPOINT_ID in .env")
-
-# ─── Load Model (once) ────────────────────────────────────────────────────────
-try:
-    model = ivrit.load_model(
-        engine=DEVICE,
-        model=MODEL_NAME,
-        api_key=API_KEY,
-        endpoint_id=ENDPOINT_ID,
+@lru_cache(maxsize=1)
+def get_model():
+    from jobs.policy import Limits
+    if not Limits.from_env().live:
+        raise RuntimeError("Cloud processing disabled")
+    import ivrit
+    return ivrit.load_model(
+        engine="runpod", model="ivrit-ai/whisper-large-v3-turbo-ct2",
+        api_key=os.environ["RUNPOD_API_KEY"], endpoint_id=os.environ["RUNPOD_ENDPOINT_ID"],
     )
-except Exception as e:
-    raise RuntimeError(f"Failed to load IvritAI model: {e}") from e
 
 
-# ─── Helpers ──────────────────────────────────────────────────────────────────
 def _probe_duration_seconds(path: Path) -> float:
     """Return audio duration in seconds using ffprobe."""
     out = subprocess.check_output(
@@ -56,7 +37,7 @@ def _probe_duration_seconds(path: Path) -> float:
             "default=noprint_wrappers=1:nokey=1",
             str(path),
         ],
-        text=True,
+        text=True, timeout=15,
     ).strip()
     return float(out) if out else 0.0
 
@@ -104,7 +85,7 @@ def _split_with_overlap(
                 "-ac",
                 "1",
                 str(out),
-            ]
+            ], timeout=90
         )
         paths.append(out)
 
@@ -113,7 +94,7 @@ def _split_with_overlap(
 
 def _extract_text_safe(result: Any) -> str:
     """
-    Safely extract text from various possible return types of model.transcribe().
+    Safely extract text from various possible return types of get_model().transcribe().
     Supports dicts, strings, and generators/iterables of dicts/strings.
     """
     # dict-like
@@ -213,11 +194,13 @@ def transcribe_audio(
 
     t0 = time.perf_counter()
     duration_sec = _probe_duration_seconds(audio_path)
+    if not 0 < duration_sec <= 1801:
+        raise ValueError("Invalid duration")
 
     # Short files: one-shot
     if duration_sec <= CHUNK_SEC:
         try:
-            raw = model.transcribe(path=str(audio_path), language=language) or {}
+            raw = get_model().transcribe(path=str(audio_path), language=language) or {}
         except Exception as e:
             raise RuntimeError(f"Transcription failed for {audio_path}: {e}") from e
 
@@ -229,32 +212,17 @@ def transcribe_audio(
     if tmp_dir.exists():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    chunks = _split_with_overlap(audio_path, CHUNK_SEC, OVERLAP_SEC, tmp_dir)
-    texts: list[str] = []
-    total = len(chunks)
-
-    for i, ch in enumerate(chunks, 1):
-        if progress_cb:
-            try:
-                progress_cb(i, total)
-            except Exception:
-                pass
-        try:
-            raw = model.transcribe(path=str(ch), language=language) or {}
-        except Exception as e:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise RuntimeError(
-                f"Transcription failed for chunk {i}/{total} ({ch.name}): {e}"
-            ) from e
-
-        texts.append(_extract_text_safe(raw))
-
-    full_text = _stitch_with_overlap_text(texts)
-
-    # Cleanup
     try:
+        chunks = _split_with_overlap(audio_path, CHUNK_SEC, OVERLAP_SEC, tmp_dir)
+        texts = []
+        for i, ch in enumerate(chunks, 1):
+            if progress_cb:
+                progress_cb(i, len(chunks))
+            try:
+                raw = get_model().transcribe(path=str(ch), language=language)
+                texts.append(_extract_text_safe(raw))
+            except Exception as exc:
+                raise RuntimeError(f"Transcription failed for chunk {i}/{len(chunks)}") from exc
+        return _stitch_with_overlap_text(texts), time.perf_counter() - t0
+    finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
-    except Exception:
-        pass
-
-    return full_text, time.perf_counter() - t0
