@@ -1,4 +1,4 @@
-# Hebrew Transcription Bot
+# [![Hebrew Transcription Bot — open the interactive demo](.github/cover.png)](https://mevaserzehoray.com/voice/index.html?lang=en)
 
 **Python · Telegram · FFmpeg · IvritAI · OpenAI**  
 [Try the interactive demo](https://mevaserzehoray.com/voice/index.html?lang=en) · [Audio handling](handlers/audio_handler.py) · [Transcription pipeline](processors/transcription_processor.py)
