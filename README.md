@@ -1,61 +1,46 @@
 # [![Hebrew Transcription Bot — open the interactive demo](.github/cover.png)](https://mevaserzehoray.com/voice/index.html?lang=en)
 
 **Python · Telegram · FFmpeg · IvritAI · OpenAI**  
-[Try the interactive demo](https://mevaserzehoray.com/voice/index.html?lang=en) · [Audio handling](handlers/audio_handler.py) · [Transcription pipeline](processors/transcription_processor.py)
+[Try the interactive demo](https://mevaserzehoray.com/voice/index.html?lang=en) · [Audio handling](handlers/gateway.py) · [Transcription pipeline](jobs/service.py)
 
 Long Hebrew voice updates often arrived as several Telegram messages. Reviewing them meant listening to every part in order. I built a bot that joins the recordings and returns a transcript and a structured summary in the same chat.
 
 **Reported impact** · Reviewing an update took about **3 minutes instead of 20** in the original workflow. These are user estimates of review time, separate from processing latency.
 
-## How it works
+## Private jobs · development branch
 
-1. The user sends audio or a voice note and can add more parts before processing.
-2. The [merge processor](processors/merge_processor.py) uses FFmpeg to combine recordings.
-3. The [IvritAI wrapper](utils/ivritAI_utils.py) sends audio for transcription through RunPod.
-4. The bot saves the transcript locally and can request a summary through the [OpenAI integration](utils/llm_utils.py).
-5. Long responses are split into messages that fit Telegram's size limit.
+[Design and trade-offs](docs/private-jobs.md) · [Original version](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/tree/f2ad6917b4398d6200c2ed26478ae3ba85f9f5a0)
+
+The original prototype handled one team's workflow. This branch isolates conversations, limits concurrency and saves intermediate results. The portfolio demo and the reported time savings describe the original project. The changes here have been tested offline.
 
 ## Engineering decisions
 
-- **Keep the chat responsive.** Transcription is blocking work. I run it in a worker thread with `asyncio.to_thread` so the bot can keep sending progress indicators.
-- **Handle one update as a unit.** Combining parts before summarization gives the model context across recording boundaries.
-- **Compare Hebrew transcription quality.** I evaluated candidate engines using character and word error rates. IvritAI had the lowest error rates on the sample below.
+- **Who owns a transcript?** A job belongs to a user and a private chat. A UUID separates recordings received in the same second. Each button is checked against the latest job for that owner.
+- **What happens when a summary fails?** The transcript is saved before summarization. A manual retry reuses completed stages. No automatic provider replay occurs on restart.
+- **How does a long recording affect other people?** Two workers take jobs from a bounded queue. The bot accepts at most one active job per owner. Slow provider calls run in separate processes.
+- **What prevents accidental spend?** The default configuration blocks cloud processing even when API keys exist. CI uses only Python's standard library. Daily limits count job attempts and cannot guarantee a currency cap when cloud processing is explicitly enabled.
 
 ## Offline tests
 
-[![Offline tests](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/workflows/offline.yml/badge.svg)](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/workflows/offline.yml)
+[![Offline tests](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/workflows/offline.yml/badge.svg?branch=feature%2Fprivate-transcription-jobs)](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/workflows/offline.yml)
 
 Run `python -S -m unittest discover -s tests -v` from the repository root with Python 3.10+. The suite uses the standard library and simulated provider responses. No keys, recordings, FFmpeg installation or paid inference are needed.
 
 One regression test models a 500-second recording. With 240-second windows and a two-second overlap, the expected start times are 0, 238 and 476 seconds. The test catches a previous bug where a fourth window replayed audio from second 260. Other tests cover missing responses, cleanup, Hebrew text and the three delivery modes. They do not measure speech recognition accuracy.
 
-## Run locally
+## Local setup
 
-The portfolio demo works without credentials. Running the actual bot requires a Telegram bot token and a configured RunPod endpoint. RunPod and OpenAI usage can incur charges. Only process recordings you have permission to share with these providers.
+For the free test suite, run the command above directly after checkout. No installation is required. To inspect the Telegram interface separately, use Python 3.11+ in a virtual environment and install the base dependencies.
 
-Use Python 3.10+ and install FFmpeg with both `ffmpeg` and `ffprobe` on your PATH.
-
-```powershell
-git clone https://github.com/mevaser/hebrew-audio-transcription-summarization-bot.git
+```bash
+git clone --branch feature/private-transcription-jobs https://github.com/mevaser/hebrew-audio-transcription-summarization-bot.git
 cd hebrew-audio-transcription-summarization-bot
-python -m venv .venv
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-# For macOS or Linux, replace the activation line with
-# source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-Create a local `.env` file. Keep credentials and user recordings out of Git.
+Copy [.env.example](.env.example) to a private local `.env`. Supply your own Telegram token and comma-separated numeric user IDs for private chats. Run `python bot.py` only when you intend to connect to Telegram. Commands include `/start`, `/status`, `/resume`, `/transcript` and `/cancel`.
 
-```dotenv
-TELEGRAM_BOT_TOKEN=
-RUNPOD_API_KEY=
-RUNPOD_ENDPOINT_ID=
-OPENAI_API_KEY=
-```
-
-Start with `python bot.py`. Send a short test recording to your bot, then try a multipart update and check that the final sentence appears in the transcript.
+With the default settings, you can inspect the menu. Audio and text processing stay off. The optional original RunPod and OpenAI adapters require separate dependencies, provider credentials and explicit paid opt-in. See the [operating notes](docs/private-jobs.md) before considering a live deployment.
 
 ## Evaluation
 
