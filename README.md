@@ -1,5 +1,9 @@
 # [![Hebrew Transcription Bot — open the interactive demo](.github/cover.png)](https://mevaserzehoray.com/voice/index.html?lang=en)
 
+**[Try the demo](https://mevaserzehoray.com/voice/index.html?lang=en) · [Improved code](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/tree/feature/private-transcription-jobs) · [Test results](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/actions/runs/51600133661) · [Original version](https://github.com/mevaser/hebrew-audio-transcription-summarization-bot/tree/f2ad6917b4398d6200c2ed26478ae3ba85f9f5a0)**
+
+> **Engineering follow-up** — I separated concurrent conversations into private jobs so a failed summary can reuse the saved transcript.
+
 **Python · Telegram · FFmpeg · IvritAI · OpenAI**  
 [Try the interactive demo](https://mevaserzehoray.com/voice/index.html?lang=en) · [Audio handling](handlers/audio_handler.py) · [Transcription pipeline](processors/transcription_processor.py)
 
